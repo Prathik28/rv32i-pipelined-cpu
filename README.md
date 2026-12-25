@@ -124,7 +124,7 @@ its result is in the job summary and the `ecp5-timing` artifact of every run.
 
 | LUT4 (TRELLIS_COMB) | Flip-flops | Block RAM | Multipliers (MULT18X18D) | Estimated Fmax |
 |---|---|---|---|---|
-| 27688 / 83640 (33%) | 1349 | 0 (memories are built from LUTs) | 4 / 156 | **≈ 27 MHz** (passes a 25 MHz target) |
+| 27715 / 83640 (33%) | 1346 | 0 (memories are built from LUTs) | 4 / 156 | **≈ 29 MHz** (passes a 25 MHz target) |
 
 The earlier, simpler core (no PMP, atomics, wait states or misaligned handling) reached ≈ 40 MHz on
 the smaller ECP5-25F. The new core is slower mainly because its memories have asynchronous reads and
