@@ -1,0 +1,19 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+cover: mode cover
+depth 8
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal f_regfile.sv regfile.v
+prep -top f_regfile
+
+[files]
+f_regfile.sv
+../rtl/regfile.v

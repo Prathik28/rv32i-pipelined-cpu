@@ -1,0 +1,24 @@
+[tasks]
+timing
+values
+cover
+
+[options]
+timing: mode bmc
+values: mode bmc
+cover: mode cover
+timing: depth 80
+values: depth 40
+cover: depth 40
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal f_div.sv div_unit.v
+values: chparam -set SMALL 1 f_div
+prep -top f_div
+
+[files]
+f_div.sv
+../rtl/div_unit.v
