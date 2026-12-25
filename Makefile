@@ -3,6 +3,7 @@
 # make wave T=docs/hazard_demo.s  - VCD (build/wave.vcd) + SVG waveform (docs/waveform.svg)
 # make diagram                    - pipeline diagram SVG (docs/pipeline_hazards.svg)
 # make synth                      - Yosys synthesis for Xilinx 7-series (resource report)
+# make formal                     - SymbiYosys proofs of hazard, forwarding, register file, divider
 # make mutate                     - prove the tests catch broken hazard logic
 SRCS = $(wildcard rtl/*.v) tb/tb_riscv.v
 T ?= tests/06_fibonacci.s
@@ -24,6 +25,8 @@ synth:
 	sw/synth.sh
 mutate:
 	sw/mutation_check.sh
+formal:
+	cd formal && for t in forwarding hazard regfile div; do sby -f $$t.sby || exit 1; done
 clean:
 	rm -rf build/*
-.PHONY: test run wave diagram synth mutate clean
+.PHONY: test run wave diagram synth mutate formal clean

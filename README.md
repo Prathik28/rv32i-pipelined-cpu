@@ -168,6 +168,20 @@ The LED counter demo (`fpga/blink.s`) **runs on a ZedBoard** (Zynq-7000, program
   input) is *equivalent*: a memory wait can never overlap an active divide, so it is documented
   instead of tested.
 
+### Formal checks
+
+`make formal` (SymbiYosys with Z3, run in CI) checks four blocks against **every** input in the stated scope, not only the ones the programs happen to produce. Deliberate bugs in forwarding, the stall logic, the register-file bypass and the divider make them fail.
+
+| Block | Property | Kind |
+|---|---|---|
+| `forwarding_unit` | selects the youngest in-flight write of the register being read, never x0 | proven |
+| `hazard_unit` | stalls exactly when a load's destination (not x0) is read by the next instruction | proven |
+| `regfile` | reads return the last value written, including a same-cycle write; x0 reads zero | bounded, 8 cycles from reset |
+| `div_unit` | 32-step timing and handshake for all operands; divide-by-zero and overflow results | bounded, 80 cycles from reset |
+| `div_unit` | `quotient * divisor <= dividend` with the difference below the divisor; remainder below the divisor | bounded, **unsigned operands below 64 only** |
+
+Signed results and full-width quotients are not covered formally; they are checked by simulation against the golden model. The pipeline as a whole is not formally verified.
+
 ## Usage
 
 Requires Icarus Verilog (`brew install icarus-verilog`) and Python 3; Yosys for `make synth`.
