@@ -257,7 +257,8 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
         .mret_commit(mret_take), .priv_o(priv), .mtvec_o(mtvec), .mepc_o(mepc),
         .timer_irq(irq_timer), .soft_irq(irq_soft), .ext_irq(irq_ext), .mtime_i(mtime),
         .irq_pending(irq_pending), .irq_cause(irq_cause),
-        .retire(memwb_valid & memwb_fresh),
+        // counted where CSRs are read and written (nothing is squashed after EX), so minstret reads are exact
+        .retire(idex_valid & ex_commit),
         .pmpcfg_o(pmpcfg), .pmpaddr_o(pmpaddr)
     );
 

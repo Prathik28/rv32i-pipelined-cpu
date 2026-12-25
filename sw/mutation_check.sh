@@ -27,6 +27,8 @@ mutate "traps do not suppress instr"    riscv_core.v      's/assign ex_commit = 
 mutate "mret does not restore MIE"     csr_file.v        's/priv <= mpp ? 2.b11 : 2.b00; mie_g <= mpie;/priv <= mpp ? 2'"'"'b11 : 2'"'"'b00;/'
 mutate "misaligned MMIO/atomic allowed" riscv_core.v     's/((idex_amo \& misal) | (~idex_amo \& (r_lo == 3.d4) \& misal));/1'"'"'b0;/'
 mutate "illegal opcode accepted"   control_unit.v    's/default: illegal = 1;/default: ;/'
+mutate "minstret counted in WB"      riscv_core.v      's/\.retire(idex_valid \& ex_commit),/.retire(memwb_valid \& memwb_fresh),/'
+mutate "minstret write counts itself" csr_file.v       's/if (retire \&\& !(wr .*) minstret <=/if (retire) minstret <=/'
 
 # ---- memory system, atomics, privilege, PMP, interrupts ----
 mutate "PC not held during wait states"   riscv_core.v      's/else if (mem_hold)     ;/else if (1'"'"'b0)     ;/'

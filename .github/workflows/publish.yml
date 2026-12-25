@@ -110,8 +110,23 @@ jobs:
       - name: Formal checks
         run: make formal
 
+  # The official RISC-V tests (riscv-software-src/riscv-tests) at a pinned commit.
+  isa:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog and the RISC-V compiler
+        run: sudo apt-get update && sudo apt-get install -y iverilog gcc-riscv64-unknown-elf
+      - name: Fetch riscv-tests
+        run: |
+          git clone -q https://github.com/riscv-software-src/riscv-tests.git "$RUNNER_TEMP/riscv-tests"
+          git -C "$RUNNER_TEMP/riscv-tests" checkout -q d11abcf
+          git -C "$RUNNER_TEMP/riscv-tests" submodule update --init env
+      - name: Run the official tests
+        run: make isa RISCV_TESTS="$RUNNER_TEMP/riscv-tests"
+
   publish:
-    needs: [test, mips, formal]
+    needs: [test, mips, formal, isa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -4,6 +4,7 @@
 # make diagram                    - pipeline diagram SVG (docs/pipeline_hazards.svg)
 # make synth                      - Yosys synthesis for Xilinx 7-series (resource report)
 # make formal                     - SymbiYosys proofs of hazard, forwarding, register file, divider
+# make isa RISCV_TESTS=<dir>      - official riscv-tests (needs riscv64-elf-gcc or riscv64-unknown-elf-gcc)
 # make mutate                     - prove the tests catch broken hazard logic
 SRCS = $(wildcard rtl/*.v) tb/tb_riscv.v
 T ?= tests/06_fibonacci.s
@@ -25,8 +26,10 @@ synth:
 	sw/synth.sh
 mutate:
 	sw/mutation_check.sh
+isa:
+	python3 sw/run_isa.py $(RISCV_TESTS)
 formal:
 	cd formal && for t in forwarding hazard regfile div; do sby -f $$t.sby || exit 1; done
 clean:
 	rm -rf build/*
-.PHONY: test run wave diagram synth mutate formal clean
+.PHONY: test run wave diagram synth mutate formal isa clean
