@@ -207,3 +207,7 @@ docs/  hazard_demo.s and the generated SVGs
 * Interrupt sources: software, timer and external only (no PLIC/CLINT register layout)
 * On hardware, only the LED counter demo has been run (ZedBoard, 25 MHz); the only timing figure recorded here is the ECP5 place-and-route estimate above
 * This is a RISC-V design; the MIPS32 version is a separate core in [`mips32/`](mips32/README.md)
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE). Copyright 2026 Prathik Amte.
