@@ -118,7 +118,8 @@ module csr_file (
             for (k = 0; k < 4; k = k + 1) begin pcfg[k] <= 8'b0; paddr[k] <= 32'b0; end
         end else begin
             mcycle <= mcycle + 64'd1;
-            if (retire) minstret <= minstret + 64'd1;
+            // an instruction that writes minstret does not count itself: the next read returns the value written
+            if (retire && !(wr && (addr == 12'hB02 || addr == 12'hB82))) minstret <= minstret + 64'd1;
             if (trap_enter) begin
                 mepc <= trap_epc; mcause <= trap_cause; mtval <= trap_val;
                 mpie <= mie_g; mie_g <= 1'b0; mpp <= (priv == 2'b11); priv <= 2'b11;

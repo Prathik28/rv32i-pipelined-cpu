@@ -13,7 +13,7 @@ MIPS-style one.)
 * **ISA:** RV32I + **M** + **A** + **Zicsr** + **Zifencei**, M-mode and U-mode, 4-entry **PMP**; no compressed instructions
 * **Verified** against an independent Python golden model (registers, memory, exit code, console)
   with 17 directed programs, 2 self-checking interrupt tests and 300 random hazard-dense programs,
-  and by 36 mutation tests
+  and by 38 mutation tests
 * **Synthesises** with Yosys for Xilinx 7-series; open-source place-and-route (ECP5) runs in CI; FPGA top level included
 
 ## Hazard handling
@@ -111,7 +111,7 @@ cycles per access.)
 
 | LUTs | Flip-flops | DSP48E1 | Distributed RAM |
 |---|---|---|---|
-| 4738 | 1351 | 4 | register file + instruction RAM (two read ports) + two 4 KiB data RAMs |
+| 4676 | 1348 | 4 | register file + instruction RAM (two read ports) + two 4 KiB data RAMs |
 
 Yosys only, no place-and-route. The dual-ported instruction RAM and the extra slow RAM map to
 LUT-RAM here (an earlier single-port version used block RAM); a production design would map them to
@@ -160,7 +160,7 @@ The LED counter demo (`fpga/blink.s`) **runs on a ZedBoard** (Zynq-7000, program
 * `tests/15_umode_pmp.s` drops to U-mode and checks locked / NA4 / NAPOT PMP entries, access faults,
   `mcounteren`, ECALL from U-mode and instruction-fetch faults; `16_fencei_selfmod.s` patches code
   through the data port; `17_wait_states.s` freezes the pipeline with a slow RAM.
-* `make mutate` breaks the design **36 ways** (no forwarding, no stall, no flush, wrong divider sign,
+* `make mutate` breaks the design **38 ways** (no forwarding, no stall, no flush, wrong divider sign,
   traps committing, broken BTB, wait states ignored, PC not held, SC always succeeding, PMP and
   privilege checks removed, `fence.i` not flushing, vectored mode ignored, …); every mutant must make
   the tests fail. The branch predictor never changes program results, so its tests assert
@@ -181,6 +181,16 @@ The LED counter demo (`fpga/blink.s`) **runs on a ZedBoard** (Zynq-7000, program
 | `div_unit` | `quotient * divisor <= dividend` with the difference below the divisor; remainder below the divisor | bounded, **unsigned operands below 64 only** |
 
 Signed results and full-width quotients are not covered formally; they are checked by simulation against the golden model. The pipeline as a whole is not formally verified.
+
+### Official RISC-V tests
+
+`make isa RISCV_TESTS=<checkout>` builds the [official `riscv-tests`](https://github.com/riscv-software-src/riscv-tests) with their unmodified test environment and runs them on the RTL; CI does the same at a pinned commit.
+
+| Suite | What it covers | Result |
+|---|---|---|
+| `rv32ui`, `rv32um`, `rv32ua`, `rv32mi` | base integer, multiply / divide, atomics, machine mode | **75 of 77 pass** |
+
+The two that cannot pass are limits of this design, listed with their reason in `sw/run_isa.py`: `ld_st` is larger than the 4 KiB the core can fetch from, and `breakpoint` needs the optional debug trigger registers, which are not implemented. The tests expect one memory, so `tb/tb_isa.v` loads each program into both memories and copies data writes into instruction memory; the RTL is the same as everywhere else. These tests found that `minstret` counted the instruction that wrote it, now fixed and pinned by `tests/sc_instret.s`.
 
 ## Usage
 
