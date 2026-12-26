@@ -78,6 +78,9 @@ module tb_riscv;
 `ifdef ICACHE
             $display("ICACHE %0d %0d", dut.u_icache.n_fetch, dut.u_icache.n_miss);
 `endif
+`ifdef COVER
+            report_coverage;
+`endif
             $display("DONE");
             $finish;
         end else if (!rst && dut.u_core.perf_cycles > maxc) begin
@@ -103,5 +106,9 @@ module tb_riscv;
                 put(({dut.u_dcache.tag1[s], 4'b0} << IW) + s * 16 + w * 4, dut.u_dcache.data1[s*4 + w]);
         end
     endtask
+`endif
+
+`ifdef COVER
+`include "coverage.vh"
 `endif
 endmodule

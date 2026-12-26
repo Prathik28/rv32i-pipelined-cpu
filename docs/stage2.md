@@ -34,19 +34,8 @@ dropped) but not marked valid, because it may hold old words.
 
 ## Results
 
-Loop programs in `tests/`, cycles per instruction, hit rate 97 to 99 %:
-
-| Delay per memory handshake | none | 0 to 3 | 0 to 8 cycles |
-|---|---|---|---|
-| Without cache | 1.14 to 1.27 | 2.55 to 2.76 | 5.19 to 5.40 |
-| With cache | 1.30 to 1.43 | 1.43 to 1.62 | 1.58 to 1.88 |
-
-With memory that answers at once the cache only adds miss cycles. Across all programs, most of
-which are short random ones that run each instruction once, the hit rate is about 90 % and the
-cache does not pay off: CPI goes from 6.31 to 6.19 at 0 to 8 cycles, and is worse with faster memory.
-
-The delay model charges every data beat separately. A real memory has a long first access and
-then fast beats, which would favour bursts more than these figures do.
+The hit rate is 97 to 99 % on the loop programs and about 90 % over all programs, most of which
+are short random ones. Cycles per instruction are in [stage5.md](stage5.md).
 
 Synthesised alone (Yosys, 7-series): the data array becomes one block RAM, the tags distributed
 RAM, the 128 valid bits flip-flops.

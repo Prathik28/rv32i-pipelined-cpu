@@ -1,18 +1,20 @@
 # AXI4 refill and bus errors
 
-With `-DICACHE` the instruction path is
+The instruction path is
 
 ```
 core <-> icache <-> axi_master  ==AXI4==  axi_mem <-> instruction RAM
 ```
+
+With the data cache too, both share the master and slave: [stage5.md](stage5.md).
 
 | File | What it does |
 |---|---|
 | `rtl/axi_master.v` | one INCR burst at a time, read or write, up to 256 beats of 32 bits |
 | `rtl/axi_mem.v` | AXI4 slave over a word-wide memory; DECERR outside its range |
 
-The instruction cache uses 4-beat reads. The data cache ([stage4.md](stage4.md)) has its own master
-and slave and also uses the write channels. There are no ID signals, so only one transaction is outstanding.
+The instruction cache uses 4-beat reads; the data cache also uses the write channels. There are
+no ID signals, so only one transaction is outstanding.
 
 ## Handshake rules kept
 

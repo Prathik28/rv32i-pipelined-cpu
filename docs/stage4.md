@@ -4,7 +4,7 @@
 least-recently-used replacement; 64 sets of two 4-word lines (2 KiB).
 
 ```
-core <-> dcache <-> axi_master  ==AXI4==  axi_mem <-> data RAM and slow RAM
+core <-> dcache <-> AXI4 (see stage5.md) <-> data RAM and slow RAM
 core <-> devices (0x1000_0000) and instruction RAM (0x3000_0000), uncached
 ```
 
@@ -37,18 +37,8 @@ logic on the read path.
 
 ## Results
 
-`make compare-caches`, cycles per instruction, the same delay on every memory handshake:
-
-| `07_bubble_sort` | no delay | 0 to 3 | 0 to 8 cycles |
-|---|---|---|---|
-| No cache | 1.27 | 3.29 | 6.77 |
-| Instruction cache | 1.43 | 2.04 | 3.15 |
-| Data cache | 1.37 | 2.86 | 5.54 |
-| Both | 1.50 | 1.64 | 1.84 |
-
-This is a favourable case: a loop over a small array. `05_memory` is 21 instructions that run
-once, so nearly every access misses and both caches make it slower (8.10 to 10.25 at 0 to 8
-cycles). Over all the test programs the data hit rate is 77.5 %.
+The data hit rate over all test programs is 77.5 %. Cycles per instruction with and without the
+two caches are in [stage5.md](stage5.md).
 
 ## Testing
 

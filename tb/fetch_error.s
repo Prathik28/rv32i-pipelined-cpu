@@ -1,4 +1,5 @@
-# Run with +ierr=804 (instruction cache build): the memory refuses the word at 0x804.
+# Run with +ierr=30000804 (instruction cache build): the memory refuses the word at 0x804, which
+# is 0x3000_0804 on the bus.
 # A word of a line fails, so the whole line is refused: fetching 0x800 must raise an instruction
 # access fault with mtval = mepc = 0x800.
     la   x1, handler

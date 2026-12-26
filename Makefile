@@ -25,6 +25,8 @@ test-dcache:
 	@mkdir -p build
 	iverilog -g2012 -o build/sim_dcunit rtl/dcache.v rtl/axi_master.v rtl/axi_mem.v tb/axi_stall.v tb/tb_dcache.v && vvp build/sim_dcunit | grep PASS
 	python3 sw/run_dcache.py
+test-soc:
+	python3 sw/run_soc.py
 compare-caches:
 	python3 sw/compare_caches.py
 run: build/sim
@@ -42,7 +44,7 @@ mutate:
 isa:
 	python3 sw/run_isa.py $(RISCV_TESTS)
 formal:
-	cd formal && for t in forwarding hazard regfile div axi_master; do sby -f $$t.sby || exit 1; done
+	cd formal && for t in forwarding hazard regfile div axi_master cache_arbiter; do sby -f $$t.sby || exit 1; done
 clean:
 	rm -rf build/*
 .PHONY: test run wave diagram synth mutate formal isa clean

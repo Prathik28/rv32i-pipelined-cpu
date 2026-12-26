@@ -1,0 +1,19 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth 30
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal f_cache_arbiter.sv cache_arbiter.v
+prep -top f_cache_arbiter
+
+[files]
+f_cache_arbiter.sv
+../rtl/cache_arbiter.v

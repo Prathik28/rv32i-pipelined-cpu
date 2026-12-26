@@ -27,7 +27,8 @@ module tb_isa;
         #1 rst = 0;
     end
 
-    wire ram_write = !rst && dut.d_req && dut.d_we && dut.sel_ram;
+    // d_ready: with a data cache a store is only done once the cache has taken it
+    wire ram_write = !rst && dut.d_req && dut.d_ready && dut.d_we && dut.sel_ram;
     always @(posedge clk) begin
         if (ram_write) begin
             if (dut.d_be[0]) dut.u_imem.b0[dut.d_addr[11:2]] <= dut.d_wdata[7:0];

@@ -66,62 +66,35 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
 
     // ---- instruction fetch ----
     //   default:     core -> instruction RAM
-    //   with ICACHE: core -> cache -> AXI4 master -> AXI4 slave -> instruction RAM
+    //   with ICACHE: core -> cache -> cache_bus (below) -> instruction RAM
     // FETCH_WAIT (simulation) adds random delays on whichever bus leads to the RAM.
-    wire [31:0] f_addr;                 // instruction RAM address
+    wire [31:0] f_addr;                 // instruction RAM fetch address
+
+    // memory side of the caches; signals of an absent cache stay idle
+    wire        i_c_valid, i_c_ready, i_c_rvalid, i_c_rerr;
+    wire        d_c_valid, d_c_ready, d_c_we, d_c_wd_valid, d_c_wd_ready, d_c_rvalid, d_c_done;
+    wire [31:0] i_c_addr, d_c_addr, d_c_wd_data, c_rdata;
+    wire        c_rlast;
+    wire [31:0] bus_addr, bus_wdata, bus_rdata;
+    wire [3:0]  bus_be;
+    wire        bus_we;
+
 `ifdef ICACHE
 `ifndef ICACHE_LINES
 `define ICACHE_LINES 128
 `endif
-    wire        c_req, c_ack, c_rvalid, c_rlast;
-    wire [31:0] c_addr, c_rdata;
-    wire        m_arvalid, m_arready, m_rvalid, m_rready, s_arvalid, s_arready, s_rvalid, s_rready;
-    wire [31:0] araddr, rdata;
-    wire [7:0]  arlen;
-    wire [1:0]  rresp;
-    wire        rlast, c_done, c_err;
-
     icache #(.LINES(`ICACHE_LINES)) u_icache (
         .clk(clk), .rst(rst), .invalidate(fencei),
         .req(imem_req), .addr(imem_addr), .next_addr(imem_next_addr),
         .ready(imem_ready), .rdata(if_rdata), .err(imem_err),
-        .mem_req(c_req), .mem_addr(c_addr), .mem_ack(c_ack), .mem_rvalid(c_rvalid),
-        .mem_rdata(c_rdata), .mem_rlast(c_rlast), .mem_rerr(rresp[1]));
-
-    // the cache only reads; the write channels are idle until there is a data cache
-    axi_master u_axi (
-        .clk(clk), .rst(rst),
-        .cmd_valid(c_req), .cmd_ready(c_ack), .cmd_we(1'b0), .cmd_addr(c_addr), .cmd_len(8'd3),
-        .wd_valid(1'b0), .wd_data(32'b0), .wd_strb(4'b0), .wd_ready(),
-        .rd_valid(c_rvalid), .rd_data(c_rdata), .rd_last(c_rlast), .done(c_done), .err(c_err),
-        .awvalid(), .awready(1'b0), .awaddr(), .awlen(), .awsize(), .awburst(),
-        .wvalid(), .wready(1'b0), .wdata(), .wstrb(), .wlast(),
-        .bvalid(1'b0), .bready(), .bresp(2'b00),
-        .arvalid(m_arvalid), .arready(m_arready), .araddr(araddr), .arlen(arlen),
-        .arsize(), .arburst(),
-        .rvalid(m_rvalid), .rready(m_rready), .rdata(rdata), .rresp(rresp), .rlast(rlast));
-
-`ifdef FETCH_WAIT
-    axi_stall #(.SALT(1)) u_ar_stall (.clk(clk), .rst(rst),
-        .in_valid(m_arvalid), .in_ready(m_arready), .out_valid(s_arvalid), .out_ready(s_arready));
-    axi_stall #(.SALT(2)) u_r_stall (.clk(clk), .rst(rst),
-        .in_valid(s_rvalid), .in_ready(s_rready), .out_valid(m_rvalid), .out_ready(m_rready));
+        .mem_req(i_c_valid), .mem_addr(i_c_addr), .mem_ack(i_c_ready), .mem_rvalid(i_c_rvalid),
+        .mem_rdata(c_rdata), .mem_rlast(c_rlast), .mem_rerr(i_c_rerr));
+    assign f_addr = bus_addr;
 `else
-    assign s_arvalid = m_arvalid, m_arready = s_arready;
-    assign m_rvalid  = s_rvalid,  s_rready  = m_rready;
-`endif
-
-    axi_mem u_axi_imem (
-        .clk(clk), .rst(rst),
-        .awvalid(1'b0), .awready(), .awaddr(32'b0), .awlen(8'b0),
-        .wvalid(1'b0), .wready(), .wdata(32'b0), .wstrb(4'b0), .wlast(1'b0),
-        .bvalid(), .bready(1'b0), .bresp(),
-        .arvalid(s_arvalid), .arready(s_arready), .araddr(araddr), .arlen(arlen),
-        .rvalid(s_rvalid), .rready(s_rready), .rdata(rdata), .rresp(rresp), .rlast(rlast),
-        .mem_addr(f_addr), .mem_rdata(imem_rdata), .mem_we(), .mem_be(), .mem_wdata());
-`else
-    assign f_addr   = imem_addr;
-    assign imem_err = 1'b0;
+    assign i_c_valid = 1'b0;
+    assign i_c_addr  = 32'b0;
+    assign f_addr    = imem_addr;
+    assign imem_err  = 1'b0;
 `ifdef FETCH_WAIT
     fetch_wait u_fetch_wait (
         .clk(clk), .rst(rst), .req(imem_req), .addr(imem_addr),
@@ -130,6 +103,30 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
     assign imem_ready = 1'b1;
     assign if_rdata   = imem_rdata;
 `endif
+`endif
+
+`ifdef ICACHE
+`define CACHE_BUS
+`endif
+`ifdef DCACHE
+`define CACHE_BUS
+`endif
+`ifdef CACHE_BUS
+    cache_bus u_bus (
+        .clk(clk), .rst(rst),
+        .i_valid(i_c_valid), .i_ready(i_c_ready), .i_addr(i_c_addr),
+        .i_rvalid(i_c_rvalid), .i_rerr(i_c_rerr),
+        .d_valid(d_c_valid), .d_ready(d_c_ready), .d_we(d_c_we), .d_addr(d_c_addr),
+        .d_wd_valid(d_c_wd_valid), .d_wd_data(d_c_wd_data), .d_wd_ready(d_c_wd_ready),
+        .d_rvalid(d_c_rvalid), .d_done(d_c_done),
+        .rdata(c_rdata), .rlast(c_rlast),
+        .mem_addr(bus_addr), .mem_rdata(bus_rdata), .mem_we(bus_we), .mem_be(bus_be),
+        .mem_wdata(bus_wdata));
+`else
+    assign bus_addr = 32'b0;
+    assign bus_wdata = 32'b0;
+    assign bus_be   = 4'b0;
+    assign bus_we   = 1'b0;
 `endif
 
     // ---- RAMs ----
@@ -142,82 +139,25 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
 `ifndef DCACHE_SETS
 `define DCACHE_SETS 64
 `endif
-    wire        dc_cmd_valid, dc_cmd_ready, dc_cmd_we, dc_wd_valid, dc_wd_ready;
-    wire        dc_rd_valid, dc_rd_last, dc_done;
-    wire [31:0] dc_cmd_addr, dc_wd_data, dc_rd_data;
-
-    // master side (dm_) and slave side (ds_) of the five AXI channels
-    wire        dm_awvalid, dm_awready, dm_wvalid, dm_wready, dm_bvalid, dm_bready;
-    wire        dm_arvalid, dm_arready, dm_rvalid, dm_rready;
-    wire        ds_awvalid, ds_awready, ds_wvalid, ds_wready, ds_bvalid, ds_bready;
-    wire        ds_arvalid, ds_arready, ds_rvalid, ds_rready;
-    wire [31:0] d_awaddr, d_araddr, d_axi_wdata, d_axi_rdata, dm_addr;
-    wire [7:0]  d_awlen, d_arlen;
-    wire [3:0]  d_wstrb;
-    wire [1:0]  d_bresp, d_rresp;
-    wire        d_wlast, d_rlast, dm_we;
-
     dcache #(.SETS(`DCACHE_SETS)) u_dcache (
         .clk(clk), .rst(rst),
         .req(d_req & cacheable), .we(d_we), .addr(d_addr), .next_addr(d_next_addr),
         .wdata(d_wdata), .be(d_be), .ready(dc_ready), .rdata(dc_rdata),
-        .cmd_valid(dc_cmd_valid), .cmd_ready(dc_cmd_ready), .cmd_we(dc_cmd_we),
-        .cmd_addr(dc_cmd_addr), .wd_valid(dc_wd_valid), .wd_data(dc_wd_data),
-        .wd_ready(dc_wd_ready), .rd_valid(dc_rd_valid), .rd_data(dc_rd_data),
-        .rd_last(dc_rd_last), .done(dc_done));
+        .cmd_valid(d_c_valid), .cmd_ready(d_c_ready), .cmd_we(d_c_we), .cmd_addr(d_c_addr),
+        .wd_valid(d_c_wd_valid), .wd_data(d_c_wd_data), .wd_ready(d_c_wd_ready),
+        .rd_valid(d_c_rvalid), .rd_data(c_rdata), .rd_last(c_rlast), .done(d_c_done));
 
-    // bus errors cannot happen here (only mapped addresses are cached) and are not reported
-    axi_master u_daxi (
-        .clk(clk), .rst(rst),
-        .cmd_valid(dc_cmd_valid), .cmd_ready(dc_cmd_ready), .cmd_we(dc_cmd_we),
-        .cmd_addr(dc_cmd_addr), .cmd_len(8'd3),
-        .wd_valid(dc_wd_valid), .wd_data(dc_wd_data), .wd_strb(4'hF), .wd_ready(dc_wd_ready),
-        .rd_valid(dc_rd_valid), .rd_data(dc_rd_data), .rd_last(dc_rd_last),
-        .done(dc_done), .err(),
-        .awvalid(dm_awvalid), .awready(dm_awready), .awaddr(d_awaddr), .awlen(d_awlen),
-        .awsize(), .awburst(),
-        .wvalid(dm_wvalid), .wready(dm_wready), .wdata(d_axi_wdata), .wstrb(d_wstrb),
-        .wlast(d_wlast), .bvalid(dm_bvalid), .bready(dm_bready), .bresp(d_bresp),
-        .arvalid(dm_arvalid), .arready(dm_arready), .araddr(d_araddr), .arlen(d_arlen),
-        .arsize(), .arburst(),
-        .rvalid(dm_rvalid), .rready(dm_rready), .rdata(d_axi_rdata), .rresp(d_rresp),
-        .rlast(d_rlast));
-
-`ifdef FETCH_WAIT
-    axi_stall #(.SALT(3)) u_daw_stall (.clk(clk), .rst(rst),
-        .in_valid(dm_awvalid), .in_ready(dm_awready), .out_valid(ds_awvalid), .out_ready(ds_awready));
-    axi_stall #(.SALT(4)) u_dw_stall (.clk(clk), .rst(rst),
-        .in_valid(dm_wvalid), .in_ready(dm_wready), .out_valid(ds_wvalid), .out_ready(ds_wready));
-    axi_stall #(.SALT(5)) u_db_stall (.clk(clk), .rst(rst),
-        .in_valid(ds_bvalid), .in_ready(ds_bready), .out_valid(dm_bvalid), .out_ready(dm_bready));
-    axi_stall #(.SALT(6)) u_dar_stall (.clk(clk), .rst(rst),
-        .in_valid(dm_arvalid), .in_ready(dm_arready), .out_valid(ds_arvalid), .out_ready(ds_arready));
-    axi_stall #(.SALT(7)) u_dr_stall (.clk(clk), .rst(rst),
-        .in_valid(ds_rvalid), .in_ready(ds_rready), .out_valid(dm_rvalid), .out_ready(dm_rready));
+    assign r_addr  = bus_addr;
+    assign r_be    = bus_be;
+    assign r_wdata = bus_wdata;
+    assign ram_we  = bus_we & ~bus_addr[29];                  // 0x0000_0000
+    assign slow_we = bus_we &  bus_addr[29] & ~bus_addr[28];  // 0x2000_0000
 `else
-    assign ds_awvalid = dm_awvalid, dm_awready = ds_awready;
-    assign ds_wvalid  = dm_wvalid,  dm_wready  = ds_wready;
-    assign dm_bvalid  = ds_bvalid,  ds_bready  = dm_bready;
-    assign ds_arvalid = dm_arvalid, dm_arready = ds_arready;
-    assign dm_rvalid  = ds_rvalid,  ds_rready  = dm_rready;
-`endif
-
-    // one slave covers both RAMs; address bit 29 selects the slow one
-    axi_mem #(.BASE(32'h0), .BYTES(32'h3000_0000)) u_axi_dmem (
-        .clk(clk), .rst(rst),
-        .awvalid(ds_awvalid), .awready(ds_awready), .awaddr(d_awaddr), .awlen(d_awlen),
-        .wvalid(ds_wvalid), .wready(ds_wready), .wdata(d_axi_wdata), .wstrb(d_wstrb),
-        .wlast(d_wlast), .bvalid(ds_bvalid), .bready(ds_bready), .bresp(d_bresp),
-        .arvalid(ds_arvalid), .arready(ds_arready), .araddr(d_araddr), .arlen(d_arlen),
-        .rvalid(ds_rvalid), .rready(ds_rready), .rdata(d_axi_rdata), .rresp(d_rresp),
-        .rlast(d_rlast),
-        .mem_addr(dm_addr), .mem_rdata(dm_addr[29] ? slow_rdata : ram_rdata),
-        .mem_we(dm_we), .mem_be(r_be), .mem_wdata(r_wdata));
-
-    assign r_addr  = dm_addr;
-    assign ram_we  = dm_we & ~dm_addr[29];
-    assign slow_we = dm_we &  dm_addr[29];
-`else
+    assign d_c_valid    = 1'b0;
+    assign d_c_we       = 1'b0;
+    assign d_c_addr     = 32'b0;
+    assign d_c_wd_valid = 1'b0;
+    assign d_c_wd_data  = 32'b0;
     assign dc_ready = 1'b0;
     assign dc_rdata = 32'b0;
     assign r_addr   = d_addr;
@@ -237,6 +177,9 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
         .clk(clk), .addr(f_addr), .rdata(imem_rdata),
         .d_we(d_req & d_we & sel_iram), .d_be(d_be), .d_addr(d_addr),
         .d_wdata(d_wdata), .d_rdata(iram_rdata));
+
+    // what the cache bus reads: 0x0 data RAM, 0x2000_0000 slow RAM, 0x3000_0000 instruction RAM
+    assign bus_rdata = !bus_addr[29] ? ram_rdata : bus_addr[28] ? imem_rdata : slow_rdata;
 
     // ---- MMIO ----
     wire       mmio_w = d_req & d_we & sel_mmio;

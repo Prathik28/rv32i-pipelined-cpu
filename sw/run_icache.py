@@ -47,7 +47,7 @@ def run_all(title, nrand, wait, seed):
         if perf and not selfcheck: cyc += perf[0]; ins += perf[1]
         if last['cache'] and not selfcheck: fetches += last['cache'][0]; misses += last['cache'][1]
     if '2 KiB' in title or '64 byte' in title:      # a refused refill must trap
-        plus.append('+ierr=804')
+        plus.append('+ierr=30000804')
         ok, msg, _ = rt.check('fetch_error', open(f'{rt.ROOT}/tb/fetch_error.s').read(), selfcheck=True)
         n += 1
         if not ok: fails.append(('fetch_error', last['error'] or msg))
