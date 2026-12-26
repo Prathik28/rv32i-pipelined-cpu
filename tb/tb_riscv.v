@@ -50,6 +50,9 @@ module tb_riscv;
     always @(posedge clk) begin
         if (!rst && halt) begin
             #1;
+`ifdef DCACHE
+            writeback_dirty;            // the memory dumps below must include what is still cached
+`endif
             $display("");
             $display("----");
             for (i = 0; i < 32; i = i + 1)
@@ -69,6 +72,12 @@ module tb_riscv;
                 dut.u_core.perf_stall_lu, dut.u_core.perf_stall_div,
                 dut.u_core.perf_flushes, dut.u_core.perf_branches,
                 dut.u_core.perf_mispred, dut.u_core.perf_traps, dut.u_core.perf_stall_mem);
+`ifdef DCACHE
+            $display("DCACHE %0d %0d %0d", dut.u_dcache.n_access, dut.u_dcache.n_miss, dut.u_dcache.n_wback);
+`endif
+`ifdef ICACHE
+            $display("ICACHE %0d %0d", dut.u_icache.n_fetch, dut.u_icache.n_miss);
+`endif
             $display("DONE");
             $finish;
         end else if (!rst && dut.u_core.perf_cycles > maxc) begin
@@ -76,4 +85,23 @@ module tb_riscv;
             $finish;
         end
     end
+
+`ifdef DCACHE
+    localparam SETS = `DCACHE_SETS, IW = $clog2(SETS);
+
+    task put(input [31:0] a, input [31:0] d);      // a = byte address
+        if (a[29]) {dut.u_slow.b3[a[11:2]], dut.u_slow.b2[a[11:2]], dut.u_slow.b1[a[11:2]], dut.u_slow.b0[a[11:2]]} = d;
+        else       {dut.u_ram.b3[a[11:2]],  dut.u_ram.b2[a[11:2]],  dut.u_ram.b1[a[11:2]],  dut.u_ram.b0[a[11:2]]}  = d;
+    endtask
+
+    task writeback_dirty;
+        integer s, w;
+        for (s = 0; s < SETS; s = s + 1) for (w = 0; w < 4; w = w + 1) begin
+            if (dut.u_dcache.valid0[s] && dut.u_dcache.dirty0[s])
+                put(({dut.u_dcache.tag0[s], 4'b0} << IW) + s * 16 + w * 4, dut.u_dcache.data0[s*4 + w]);
+            if (dut.u_dcache.valid1[s] && dut.u_dcache.dirty1[s])
+                put(({dut.u_dcache.tag1[s], 4'b0} << IW) + s * 16 + w * 4, dut.u_dcache.data1[s*4 + w]);
+        end
+    endtask
+`endif
 endmodule

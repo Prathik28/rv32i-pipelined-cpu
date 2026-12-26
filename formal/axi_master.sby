@@ -1,0 +1,19 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth 30
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal f_axi_master.sv axi_master.v
+prep -top f_axi_master
+
+[files]
+f_axi_master.sv
+../rtl/axi_master.v

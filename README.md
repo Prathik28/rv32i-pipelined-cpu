@@ -111,7 +111,7 @@ cycles per access.)
 
 | LUTs | Flip-flops | DSP48E1 | Distributed RAM |
 |---|---|---|---|
-| 4676 | 1348 | 4 | register file + instruction RAM (two read ports) + two 4 KiB data RAMs |
+| 4731 | 1348 | 4 | register file + instruction RAM (two read ports) + two 4 KiB data RAMs |
 
 Yosys only, no place-and-route. The dual-ported instruction RAM and the extra slow RAM map to
 LUT-RAM here (an earlier single-port version used block RAM); a production design would map them to
@@ -227,7 +227,9 @@ docs/  hazard_demo.s and the generated SVGs
 * No S-mode, virtual memory, `mstatus.MPRV`, or `wfi` sleep; PMP has 4 entries and no execute-only edge cases beyond the basic rules
 * No C (compressed), F/D extensions; A extension is single-hart (no `.d`, reservation cleared only by SC and traps)
 * Misaligned accesses to MMIO and misaligned atomics trap (legal); misaligned RAM accesses are handled in hardware
-* Wait states apply to the data bus only; there are no caches; instruction fetch is single-cycle
+* The instruction cache ([docs/stage2.md](docs/stage2.md)), data cache ([docs/stage4.md](docs/stage4.md)) and their AXI4
+  buses ([docs/stage3.md](docs/stage3.md)) are optional (`-DICACHE`, `-DDCACHE`) and off by default. The figures above
+  are without them
 * Interrupt sources: software, timer and external only (no PLIC/CLINT register layout)
 * On hardware, only the LED counter demo has been run (ZedBoard, 25 MHz); the only timing figure recorded here is the ECP5 place-and-route estimate above
 * This is a RISC-V design; the MIPS32 version is a separate core in [`mips32/`](mips32/README.md)
