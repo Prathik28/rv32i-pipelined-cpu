@@ -25,6 +25,21 @@ jobs:
           name: synthesis-report
           path: build/synth_stat.txt
 
+  # Fetch wait states, the two caches and the AXI bus: block tests, all programs with random memory
+  # delays, functional coverage.
+  caches:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test-fetch, test-icache, test-dcache, test-soc]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: make ${{ matrix.suite }}
+        run: make ${{ matrix.suite }}
+
   # The separate MIPS32 core (mips32/): tests against its own golden model.
   mips:
     runs-on: ubuntu-latest
@@ -96,7 +111,7 @@ jobs:
           name: ecp5-timing
           path: build/ecp5_*
 
-  # SymbiYosys checks of the hazard logic, forwarding, register file and divider.
+  # SymbiYosys checks: hazard logic, forwarding, register file, divider, AXI master, cache arbiter.
   formal:
     runs-on: ubuntu-latest
     steps:
@@ -124,9 +139,11 @@ jobs:
           git -C "$RUNNER_TEMP/riscv-tests" submodule update --init env
       - name: Run the official tests
         run: make isa RISCV_TESTS="$RUNNER_TEMP/riscv-tests"
+      - name: Run the official tests with both caches
+        run: python3 sw/run_isa.py "$RUNNER_TEMP/riscv-tests" -DICACHE -DDCACHE
 
   publish:
-    needs: [test, mips, formal, isa]
+    needs: [test, caches, mips, formal, isa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

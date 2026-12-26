@@ -11,7 +11,8 @@ plus = []
 last_error = ''
 
 def build_rtl():
-    srcs = sorted(glob.glob(f'{rt.ROOT}/rtl/*.v')) + [f'{rt.ROOT}/tb/tb_riscv.v', f'{rt.ROOT}/tb/fetch_wait.v']
+    srcs = sorted(glob.glob(f'{rt.ROOT}/rtl/*.v')) + [f'{rt.ROOT}/tb/tb_riscv.v', f'{rt.ROOT}/tb/fetch_wait.v',
+                                                    f'{rt.ROOT}/tb/axi_stall.v']
     subprocess.run(['iverilog', '-g2012', '-DFETCH_WAIT', '-o', SIM] + srcs, check=True)
 
 plain_run = rt.run_rtl

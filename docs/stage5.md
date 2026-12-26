@@ -56,4 +56,3 @@ runs once, they cost more than they save.
 ## Not done
 
 * Place-and-route timing with the caches.
-* The cache tests are not part of CI yet.
