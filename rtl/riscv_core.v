@@ -6,6 +6,8 @@
 //                   1-cycle stall for load-use (loads, LR, SC and AMOs all return data from MEM).
 //   Control       : BTB + 2-bit counters predict in IF; branches/JAL/JALR resolve in EX;
 //                   a misprediction flushes IF/ID + ID/EX. FENCE.I flushes the front end.
+//   Fetch         : imem_req/imem_ready handshake; a slow fetch sends bubbles down the pipeline,
+//                   and a redirect during one is held until it completes, then applied.
 //   Structural    : Harvard memories; regfile write-through; the iterative divider and a
 //                   memory stage that can take several cycles (wait states, misaligned accesses
 //                   split in two, atomic read-modify-write) freeze the pipeline in place.
@@ -17,13 +19,19 @@
 module riscv_core #(parameter BTB_ENTRIES = 16) (
     input         clk,
     input         rst,
-    // instruction memory
+    // instruction memory: a fetch completes when imem_req & imem_ready
+    output        imem_req,
+    input         imem_ready,
     output [31:0] imem_addr,
+    output [31:0] imem_next_addr,  // imem_addr of the next cycle, for a clocked-read cache
+    output        fencei,          // FENCE.I: instruction caches must be emptied
     input  [31:0] imem_rdata,
+    input         imem_err,        // the fetch failed: instruction access fault
     // data bus (MEM stage): word-aligned address, byte enables, request/ready handshake
     output        dmem_req,
     output        dmem_we,
     output [31:0] dmem_addr,
+    output [31:0] dmem_next_addr,  // likely dmem_addr of the next cycle, for a clocked-read cache
     output [31:0] dmem_wdata,
     output [3:0]  dmem_be,
     input  [31:0] dmem_rdata,
@@ -59,6 +67,7 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
     // ============================================================ IF stage
     reg  [31:0] pc;
     assign imem_addr = pc;
+    assign imem_req  = ~rst;
 
     wire        bp_taken;
     wire [31:0] bp_target;
@@ -73,24 +82,52 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
         .upd_taken(ex_actual_taken), .upd_target(ex_actual_target)
     );
 
+    // A fetch can take several cycles, and imem_addr (= pc) must not move until it completes.
+    // A redirect that arrives in the meantime is remembered, and the late reply is thrown away.
+    wire        fetch_done = imem_req & imem_ready;
+    reg         kill;          // the fetch in flight is on the wrong path
+    reg  [31:0] kill_pc;       // where to go once it has completed
+
+    reg  [31:0] pc_next;
+    always @* begin
+        pc_next = pc;
+        if (rst)                        pc_next = 32'b0;
+        else if (redirect && !mem_hold) begin if (imem_ready) pc_next = redirect_pc; end
+        else if (fetch_done && kill)    pc_next = kill_pc;
+        else if (fetch_done && !mem_hold && !front_stall)
+                                        pc_next = bp_taken ? bp_target : pc + 32'd4;
+    end
+    assign imem_next_addr = pc_next;
+
     always @(posedge clk) begin
-        if (rst)               pc <= 32'b0;
-        else if (mem_hold)     ;
-        else if (redirect)     pc <= redirect_pc;
-        else if (!front_stall) pc <= bp_taken ? bp_target : pc + 32'd4;
+        pc <= pc_next;
+        if (rst) begin
+            kill <= 1'b0; kill_pc <= 32'b0;
+        end else if (redirect && !mem_hold) begin
+            kill <= ~imem_ready;
+            if (!imem_ready) kill_pc <= redirect_pc;
+        end else if (fetch_done) begin
+            kill <= 1'b0;
+        end
     end
 
     // ---------------------------------------------------------- IF/ID reg
     reg [31:0] ifid_pc, ifid_instr, ifid_pred_target;
-    reg        ifid_valid, ifid_pred_taken;
+    reg        ifid_valid, ifid_pred_taken, ifid_err;
 
     always @(posedge clk) begin
         if (rst || (redirect && !mem_hold)) begin
             ifid_pc <= 0; ifid_instr <= NOP; ifid_valid <= 0;
-            ifid_pred_taken <= 0; ifid_pred_target <= 0;
+            ifid_pred_taken <= 0; ifid_pred_target <= 0; ifid_err <= 0;
         end else if (!mem_hold && !front_stall) begin
-            ifid_pc <= pc; ifid_instr <= imem_rdata; ifid_valid <= 1;
-            ifid_pred_taken <= bp_taken; ifid_pred_target <= bp_target;
+            if (fetch_done && !kill) begin
+                ifid_pc <= pc; ifid_instr <= imem_err ? NOP : imem_rdata; ifid_valid <= 1;
+                ifid_err <= imem_err;
+                ifid_pred_taken <= bp_taken; ifid_pred_target <= bp_target;
+            end else begin                       // nothing usable arrived: send a bubble
+                ifid_pc <= 0; ifid_instr <= NOP; ifid_valid <= 0;
+                ifid_pred_taken <= 0; ifid_pred_target <= 0; ifid_err <= 0;
+            end
         end
     end
 
@@ -135,7 +172,7 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
     reg        idex_reg_write, idex_mem_read, idex_mem_write, idex_alu_src_imm,
                idex_alu_src_pc, idex_branch, idex_jal, idex_jalr, idex_valid,
                idex_mul, idex_div, idex_csr, idex_mret, idex_ecall, idex_ebreak,
-               idex_amo, idex_fencei, idex_illegal, idex_pred_taken;
+               idex_amo, idex_fencei, idex_illegal, idex_pred_taken, idex_err;
     assign idex_pc_w = idex_pc;
 
     always @(posedge clk) begin
@@ -146,6 +183,7 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
             idex_branch <= 0; idex_jal <= 0; idex_jalr <= 0; idex_valid <= 0;
             idex_mul <= 0; idex_div <= 0; idex_csr <= 0; idex_mret <= 0;
             idex_ecall <= 0; idex_ebreak <= 0; idex_illegal <= 0; idex_amo <= 0; idex_fencei <= 0;
+            idex_err <= 0;
             idex_pred_taken <= 0; idex_pred_target <= 0;
             idex_rs1 <= 0; idex_rs2 <= 0; idex_rd <= 0; idex_f3 <= 0;
             idex_pc <= 0; idex_instr <= NOP; idex_rs1v <= 0; idex_rs2v <= 0; idex_imm <= 0;
@@ -169,6 +207,7 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
             idex_fencei      <= c_fencei & ifid_valid;
             idex_illegal     <= c_illegal & ifid_valid;
             idex_valid       <= ifid_valid;
+            idex_err         <= ifid_err & ifid_valid;
             idex_pred_taken  <= ifid_pred_taken & ifid_valid;
             idex_pred_target <= ifid_pred_target;
             idex_rs1 <= id_rs1; idex_rs2 <= id_rs2; idex_rd <= id_rd;
@@ -289,7 +328,7 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
     pmp_check u_pmp_f (.priv(priv), .cfg(pmpcfg), .pa(pmpaddr), .lo(idex_pc), .hi(idex_pc + 32'd3),
                        .r_ok(f_r_unused), .w_ok(f_w_unused), .x_ok(f_x_ok));
 
-    wire fetch_fault = idex_valid & ((idex_pc[31:12] != 20'b0) | ~f_x_ok);
+    wire fetch_fault = idex_valid & ((idex_pc[31:12] != 20'b0) | ~f_x_ok | idex_err);
     wire acc_fault   = mem_any & (~region_ok | (idex_amo & ~amo_region) |
                                   (idex_mem_read & ~d_r_ok) | (idex_mem_write & ~d_w_ok));
     wire mis_trap    = mem_any & region_ok & ~acc_fault &
@@ -337,6 +376,7 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
     assign redirect_pc = trap_take ? trap_target : mret_take ? mepc :
                          fencei_take ? (idex_pc + 32'd4) : actual_next;
     assign bp_upd_en   = ex_commit & is_ctrl;
+    assign fencei      = fencei_take & ~mem_hold;
 
     wire [31:0] ex_result = (idex_jal | idex_jalr) ? (idex_pc + 32'd4) :
                             idex_csr ? csr_rdata :
@@ -414,6 +454,8 @@ module riscv_core #(parameter BTB_ENTRIES = 16) (
     wire [7:0]  be64    = {4'b0, be_base} << off;
 
     assign dmem_addr  = {exmem_result[31:2], 2'b00} + ((crossing & mphase) ? 32'd4 : 32'd0);
+    // frozen: the same access again; otherwise the address EX is about to hand over
+    assign dmem_next_addr = mem_hold ? dmem_addr : {ea[31:2], 2'b00};
     assign dmem_wdata = m_rmw ? amo_new : exmem_amo ? exmem_store : (mphase ? wd64[63:32] : wd64[31:0]);
     assign dmem_be    = exmem_amo ? 4'b1111 : (mphase ? be64[7:4] : be64[3:0]);
 

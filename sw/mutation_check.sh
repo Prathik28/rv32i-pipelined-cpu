@@ -31,7 +31,7 @@ mutate "minstret counted in WB"      riscv_core.v      's/\.retire(idex_valid \&
 mutate "minstret write counts itself" csr_file.v       's/if (retire \&\& !(wr .*) minstret <=/if (retire) minstret <=/'
 
 # ---- memory system, atomics, privilege, PMP, interrupts ----
-mutate "PC not held during wait states"   riscv_core.v      's/else if (mem_hold)     ;/else if (1'"'"'b0)     ;/'
+mutate "PC not held during wait states"   riscv_core.v      's/else if (fetch_done \&\& !mem_hold \&\& !front_stall)/else if (fetch_done \&\& !front_stall)/'
 mutate "wait states ignored"              riscv_core.v      's/assign mem_hold  = ~m_done;/assign mem_hold = 1'"'"'b0;/'
 mutate "misaligned split disabled"        riscv_core.v      's/wire        crossing = ~exmem_amo \&.*/wire crossing = 1'"'"'b0;/'
 mutate "SC always succeeds"               riscv_core.v      's/wire        sc_ok    = m_sc \& resv_valid \& (resv_word == exmem_result\[31:2\]);/wire sc_ok = m_sc;/'

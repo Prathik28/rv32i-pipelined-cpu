@@ -22,7 +22,9 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
     output [31:0] exit_code,
     output [15:0] leds
 );
-    wire [31:0] imem_addr, imem_rdata;
+    wire [31:0] imem_addr, imem_rdata, if_rdata;
+    wire        imem_req, imem_ready, imem_err, fencei;
+    wire [31:0] imem_next_addr, d_next_addr;
     wire        d_req, d_we, d_ready;
     wire [31:0] d_addr, d_wdata, d_rdata;
     wire [3:0]  d_be;
@@ -39,7 +41,21 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
     reg       wbusy;
     wire      slow_acc   = d_req & sel_slow;
     wire      slow_ready = (waitcfg == 4'd0) | (wbusy & (wcnt == 4'd0));
+    wire      cacheable  = sel_ram | sel_slow;   // devices and instruction RAM go direct
+    wire      dc_ready;
+`ifdef DCACHE
+    assign    d_ready    = cacheable ? dc_ready : 1'b1;
+`else
+`ifdef DATA_WAIT
+    // simulation: data RAM with the same kind of delay as the other buses, for fair comparison
+    wire      dw_ready;
+    axi_stall #(.SALT(8)) u_data_stall (.clk(clk), .rst(rst),
+        .in_valid(d_req & cacheable), .in_ready(dw_ready), .out_valid(), .out_ready(1'b1));
+    assign    d_ready    = cacheable ? dw_ready : 1'b1;
+`else
     assign    d_ready    = slow_acc ? slow_ready : 1'b1;
+`endif
+`endif
     always @(posedge clk) begin
         if (rst) begin wbusy <= 0; wcnt <= 0; end
         else if (slow_acc && !slow_ready) begin
@@ -48,16 +64,122 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
         end else if (slow_acc && slow_ready) wbusy <= 0;
     end
 
+    // ---- instruction fetch ----
+    //   default:     core -> instruction RAM
+    //   with ICACHE: core -> cache -> cache_bus (below) -> instruction RAM
+    // FETCH_WAIT (simulation) adds random delays on whichever bus leads to the RAM.
+    wire [31:0] f_addr;                 // instruction RAM fetch address
+
+    // memory side of the caches; signals of an absent cache stay idle
+    wire        i_c_valid, i_c_ready, i_c_rvalid, i_c_rerr;
+    wire        d_c_valid, d_c_ready, d_c_we, d_c_wd_valid, d_c_wd_ready, d_c_rvalid, d_c_done;
+    wire [31:0] i_c_addr, d_c_addr, d_c_wd_data, c_rdata;
+    wire        c_rlast;
+    wire [31:0] bus_addr, bus_wdata, bus_rdata;
+    wire [3:0]  bus_be;
+    wire        bus_we;
+
+`ifdef ICACHE
+`ifndef ICACHE_LINES
+`define ICACHE_LINES 128
+`endif
+    icache #(.LINES(`ICACHE_LINES)) u_icache (
+        .clk(clk), .rst(rst), .invalidate(fencei),
+        .req(imem_req), .addr(imem_addr), .next_addr(imem_next_addr),
+        .ready(imem_ready), .rdata(if_rdata), .err(imem_err),
+        .mem_req(i_c_valid), .mem_addr(i_c_addr), .mem_ack(i_c_ready), .mem_rvalid(i_c_rvalid),
+        .mem_rdata(c_rdata), .mem_rlast(c_rlast), .mem_rerr(i_c_rerr));
+    assign f_addr = bus_addr;
+`else
+    assign i_c_valid = 1'b0;
+    assign i_c_addr  = 32'b0;
+    assign f_addr    = imem_addr;
+    assign imem_err  = 1'b0;
+`ifdef FETCH_WAIT
+    fetch_wait u_fetch_wait (
+        .clk(clk), .rst(rst), .req(imem_req), .addr(imem_addr),
+        .mem_rdata(imem_rdata), .ready(imem_ready), .rdata(if_rdata));
+`else
+    assign imem_ready = 1'b1;
+    assign if_rdata   = imem_rdata;
+`endif
+`endif
+
+`ifdef ICACHE
+`define CACHE_BUS
+`endif
+`ifdef DCACHE
+`define CACHE_BUS
+`endif
+`ifdef CACHE_BUS
+    cache_bus u_bus (
+        .clk(clk), .rst(rst),
+        .i_valid(i_c_valid), .i_ready(i_c_ready), .i_addr(i_c_addr),
+        .i_rvalid(i_c_rvalid), .i_rerr(i_c_rerr),
+        .d_valid(d_c_valid), .d_ready(d_c_ready), .d_we(d_c_we), .d_addr(d_c_addr),
+        .d_wd_valid(d_c_wd_valid), .d_wd_data(d_c_wd_data), .d_wd_ready(d_c_wd_ready),
+        .d_rvalid(d_c_rvalid), .d_done(d_c_done),
+        .rdata(c_rdata), .rlast(c_rlast),
+        .mem_addr(bus_addr), .mem_rdata(bus_rdata), .mem_we(bus_we), .mem_be(bus_be),
+        .mem_wdata(bus_wdata));
+`else
+    assign bus_addr = 32'b0;
+    assign bus_wdata = 32'b0;
+    assign bus_be   = 4'b0;
+    assign bus_we   = 1'b0;
+`endif
+
     // ---- RAMs ----
     wire [31:0] ram_rdata, slow_rdata, iram_rdata;
-    dmem u_ram  (.clk(clk), .we(d_req & d_we & sel_ram),               .be(d_be), .addr(d_addr),
-                 .wdata(d_wdata), .rdata(ram_rdata));
-    dmem u_slow (.clk(clk), .we(d_req & d_we & sel_slow & slow_ready), .be(d_be), .addr(d_addr),
-                 .wdata(d_wdata), .rdata(slow_rdata));
+    // data RAM ports: from the core, or with DCACHE from the AXI slave behind the cache
+    wire [31:0] r_addr, r_wdata, dc_rdata;
+    wire [3:0]  r_be;
+    wire        ram_we, slow_we;
+`ifdef DCACHE
+`ifndef DCACHE_SETS
+`define DCACHE_SETS 64
+`endif
+    dcache #(.SETS(`DCACHE_SETS)) u_dcache (
+        .clk(clk), .rst(rst),
+        .req(d_req & cacheable), .we(d_we), .addr(d_addr), .next_addr(d_next_addr),
+        .wdata(d_wdata), .be(d_be), .ready(dc_ready), .rdata(dc_rdata),
+        .cmd_valid(d_c_valid), .cmd_ready(d_c_ready), .cmd_we(d_c_we), .cmd_addr(d_c_addr),
+        .wd_valid(d_c_wd_valid), .wd_data(d_c_wd_data), .wd_ready(d_c_wd_ready),
+        .rd_valid(d_c_rvalid), .rd_data(c_rdata), .rd_last(c_rlast), .done(d_c_done));
+
+    assign r_addr  = bus_addr;
+    assign r_be    = bus_be;
+    assign r_wdata = bus_wdata;
+    assign ram_we  = bus_we & ~bus_addr[29];                  // 0x0000_0000
+    assign slow_we = bus_we &  bus_addr[29] & ~bus_addr[28];  // 0x2000_0000
+`else
+    assign d_c_valid    = 1'b0;
+    assign d_c_we       = 1'b0;
+    assign d_c_addr     = 32'b0;
+    assign d_c_wd_valid = 1'b0;
+    assign d_c_wd_data  = 32'b0;
+    assign dc_ready = 1'b0;
+    assign dc_rdata = 32'b0;
+    assign r_addr   = d_addr;
+    assign r_be     = d_be;
+    assign r_wdata  = d_wdata;
+`ifdef DATA_WAIT
+    assign ram_we   = d_req & d_we & sel_ram  & d_ready;
+    assign slow_we  = d_req & d_we & sel_slow & d_ready;
+`else
+    assign ram_we   = d_req & d_we & sel_ram;
+    assign slow_we  = d_req & d_we & sel_slow & slow_ready;
+`endif
+`endif
+    dmem u_ram  (.clk(clk), .we(ram_we),  .be(r_be), .addr(r_addr), .wdata(r_wdata), .rdata(ram_rdata));
+    dmem u_slow (.clk(clk), .we(slow_we), .be(r_be), .addr(r_addr), .wdata(r_wdata), .rdata(slow_rdata));
     imem #(.INIT_FILE(INIT_FILE)) u_imem (
-        .clk(clk), .addr(imem_addr), .rdata(imem_rdata),
+        .clk(clk), .addr(f_addr), .rdata(imem_rdata),
         .d_we(d_req & d_we & sel_iram), .d_be(d_be), .d_addr(d_addr),
         .d_wdata(d_wdata), .d_rdata(iram_rdata));
+
+    // what the cache bus reads: 0x0 data RAM, 0x2000_0000 slow RAM, 0x3000_0000 instruction RAM
+    assign bus_rdata = !bus_addr[29] ? ram_rdata : bus_addr[28] ? imem_rdata : slow_rdata;
 
     // ---- MMIO ----
     wire       mmio_w = d_req & d_we & sel_mmio;
@@ -111,13 +233,19 @@ module riscv_soc #(parameter INIT_FILE = "", parameter BTB_ENTRIES = 16) (
         endcase
     end
 
+`ifdef DCACHE
+    assign d_rdata = cacheable ? dc_rdata :
+`else
     assign d_rdata = sel_ram ? ram_rdata : sel_slow ? slow_rdata :
+`endif
                      sel_iram ? iram_rdata : sel_mmio ? mmio_rdata : 32'b0;
 
     riscv_core #(.BTB_ENTRIES(BTB_ENTRIES)) u_core (
         .clk(clk), .rst(rst),
-        .imem_addr(imem_addr), .imem_rdata(imem_rdata),
-        .dmem_req(d_req), .dmem_we(d_we), .dmem_addr(d_addr), .dmem_wdata(d_wdata),
+        .imem_req(imem_req), .imem_ready(imem_ready),
+        .imem_addr(imem_addr), .imem_rdata(if_rdata), .imem_err(imem_err),
+        .imem_next_addr(imem_next_addr), .fencei(fencei),
+        .dmem_req(d_req), .dmem_we(d_we), .dmem_addr(d_addr), .dmem_next_addr(d_next_addr), .dmem_wdata(d_wdata),
         .dmem_be(d_be), .dmem_rdata(d_rdata), .dmem_ready(d_ready),
         .irq_timer(mtime >= mtimecmp), .irq_soft(msip_r), .irq_ext(ext_irq | extirq_r),
         .mtime(mtime), .stop(halt),

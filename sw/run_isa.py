@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the official riscv-tests (https://github.com/riscv-software-src/riscv-tests) for this core and run
-them on the RTL. Usage: run_isa.py <path to riscv-tests checkout>   (needs riscv64-elf-gcc and iverilog)"""
+them on the RTL. Usage: run_isa.py <path to riscv-tests checkout> [-D...]   (needs riscv64-elf-gcc and iverilog)
+-D options are passed to iverilog, e.g. -DICACHE -DDCACHE to run with the caches."""
 import glob, os, shutil, struct, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -32,12 +33,12 @@ def build(tests, src, name):
 
 
 def main():
-    if len(sys.argv) != 2 or not PREFIX:
+    if len(sys.argv) < 2 or not all(a.startswith('-D') for a in sys.argv[2:]) or not PREFIX:
         sys.exit(__doc__)
     tests = os.path.abspath(sys.argv[1])
     os.makedirs(BUILD, exist_ok=True)
     sim = os.path.join(BUILD, 'sim')
-    subprocess.run(['iverilog', '-g2012', '-o', sim] + sorted(glob.glob(f'{ROOT}/rtl/*.v')) + [f'{ROOT}/tb/tb_isa.v'], check=True)
+    subprocess.run(['iverilog', '-g2012', *sys.argv[2:], '-o', sim] + sorted(glob.glob(f'{ROOT}/rtl/*.v')) + [f'{ROOT}/tb/tb_isa.v'], check=True)
     passed, unexpected, expected = 0, [], []
     for suite in SUITES:
         for src in sorted(glob.glob(f'{tests}/isa/{suite}/*.S')):
